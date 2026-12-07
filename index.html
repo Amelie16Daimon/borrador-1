@@ -1,0 +1,1345 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Minimarket Gestión Segura | PostgreSQL RLS & Auditoría</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .font-mono { font-family: 'JetBrains Mono', monospace; }
+        /* Animaciones suaves */
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(6px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fade-in { animation: fadeIn 0.25s ease-out forwards; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+
+    <!-- Contenedor Principal -->
+    <div id="app" class="flex-grow flex flex-col"></div>
+
+    <!-- Modal / Caja de Mensajes Personalizada (Reemplaza alert) -->
+    <div id="custom-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs hidden items-center justify-center z-50 p-4">
+        <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 border border-slate-200 animate-fade-in">
+            <div class="flex items-start gap-4">
+                <div id="modal-icon-container" class="p-3 rounded-xl shrink-0">
+                    <i id="modal-icon" data-lucide="shield-alert" class="w-6 h-6"></i>
+                </div>
+                <div class="flex-1">
+                    <h3 id="modal-title" class="text-lg font-bold text-slate-900">Título</h3>
+                    <p id="modal-message" class="text-sm text-slate-600 mt-1 leading-relaxed"></p>
+                    <div id="modal-sql-box" class="mt-3 p-2.5 bg-slate-900 text-emerald-400 font-mono text-xs rounded-lg hidden overflow-x-auto"></div>
+                </div>
+            </div>
+            <div class="mt-6 flex justify-end gap-2">
+                <button onclick="closeModal()" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl transition-colors">
+                    Entendido
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal de Edición / Creación de Producto (Solo Admin) -->
+    <div id="product-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs hidden items-center justify-center z-50 p-4">
+        <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 border border-slate-200 animate-fade-in">
+            <div class="flex justify-between items-center border-b border-slate-100 pb-4">
+                <h3 id="prod-modal-title" class="text-lg font-bold text-slate-900">Editar Producto</h3>
+                <button onclick="closeProductModal()" class="text-slate-400 hover:text-slate-600">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <form id="product-form" onsubmit="saveProduct(event)" class="mt-4 space-y-4">
+                <input type="hidden" id="prod-id">
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Nombre del Producto</label>
+                    <input type="text" id="prod-name" required class="w-full px-3.5 py-2 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Categoría</label>
+                    <select id="prod-category" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none text-sm">
+                        <option value="Abarrotes">Abarrotes</option>
+                        <option value="Lácteos">Lácteos</option>
+                        <option value="Bebidas">Bebidas</option>
+                        <option value="Limpieza">Limpieza</option>
+                        <option value="Panadería">Panadería</option>
+                    </select>
+                </div>
+                <div class="grid grid-cols-3 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Precio Venta (Bs)</label>
+                        <input type="number" step="0.10" min="0.10" id="prod-price" required class="w-full px-3 py-2 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none text-sm font-mono">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Costo (Bs)</label>
+                        <input type="number" step="0.10" min="0.10" id="prod-cost" required class="w-full px-3 py-2 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none text-sm font-mono">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Stock</label>
+                        <input type="number" min="0" id="prod-stock" required class="w-full px-3 py-2 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 outline-none text-sm font-mono">
+                    </div>
+                </div>
+                <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-start gap-2.5 text-xs text-amber-800">
+                    <i data-lucide="database" class="w-4 h-4 shrink-0 mt-0.5 text-amber-600"></i>
+                    <span>Al guardar, el <strong>Trigger de PostgreSQL</strong> registrará automáticamente tu usuario, fecha, valor anterior y nuevo en la tabla de auditoría.</span>
+                </div>
+                <div class="pt-2 flex justify-end gap-2">
+                    <button type="button" onclick="closeProductModal()" class="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-xl text-sm font-medium">Cancelar</button>
+                    <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-medium shadow-sm">Guardar Cambios</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. SIMULACIÓN DE BASE DE DATOS POSTGRESQL
+        // ==========================================
+        const db = {
+            users: {
+                'admin_sistema': { password: '123', role: 'admin', pgRole: 'admin_sistema', name: 'Carlos Mendoza (Admin)' },
+                'vendedor1': { password: '123', role: 'employee', pgRole: 'empleado_ventas', name: 'Ana Rojas (Vendedor 1)' },
+                'vendedor2': { password: '123', role: 'employee', pgRole: 'empleado_ventas', name: 'Luis Mamani (Vendedor 2)' },
+                'auditor': { password: '123', role: 'auditor', pgRole: 'auditor_solo_lectura', name: 'Dra. Elena Paz (Auditora)' }
+            },
+            products: [
+                { id: 1, name: 'Arroz Grano de Oro 1kg', category: 'Abarrotes', price: 12.50, cost: 9.20, stock: 45 },
+                { id: 2, name: 'Leche Entera PIL 1L', category: 'Lácteos', price: 7.00, cost: 5.40, stock: 8 }, // Stock bajo
+                { id: 3, name: 'Aceite Vegetal Fino 900ml', category: 'Abarrotes', price: 14.00, cost: 11.00, stock: 22 },
+                { id: 4, name: 'Pan Marraqueta (Bolsa 6u)', category: 'Panadería', price: 3.00, cost: 1.80, stock: 5 }, // Stock bajo
+                { id: 5, name: 'Detergente Ola 800g', category: 'Limpieza', price: 16.50, cost: 12.00, stock: 18 }
+            ],
+            customers: [
+                { id: 1, name: 'María Fernanda Quispe', ci: '4829567 LP', phone: '71548927' },
+                { id: 2, name: 'Jorge Alberto Condori', ci: '6193890 CB', phone: '68412092' },
+                { id: 3, name: 'Sofía Vargas Torrico', ci: '8392014 SC', phone: '77291045' },
+                { id: 4, name: 'Roberto Carlos Choque', ci: '3910482 LP', phone: '60519283' }
+            ],
+            sales: [
+                { id: '001', date: '06/12/2026 09:15', customerId: 1, employee: 'vendedor1', items: '2x Arroz Grano de Oro, 1x Leche PIL', total: 32.00 },
+                { id: '002', date: '06/12/2026 10:05', customerId: 2, employee: 'vendedor2', items: '1x Aceite Fino, 1x Detergente Ola', total: 30.50 },
+                { id: '003', date: '06/12/2026 11:30', customerId: 3, employee: 'vendedor1', items: '3x Pan Marraqueta', total: 9.00 },
+                { id: '004', date: '06/12/2026 14:20', customerId: 2, employee: 'vendedor2', items: '2x Leche Entera PIL', total: 14.00 },
+                { id: '005', date: '06/12/2026 16:45', customerId: 4, employee: 'vendedor1', items: '1x Arroz Grano de Oro, 1x Aceite Fino', total: 26.50 }
+            ],
+            auditLogs: [
+                { id: 1, timestamp: '06/12/2026 08:30:12', user: 'admin_sistema', table: 'productos', operation: 'UPDATE', oldVal: 'precio: Bs. 11.50 (Arroz 1kg)', newVal: 'precio: Bs. 12.50 (Arroz 1kg)' },
+                { id: 2, timestamp: '06/12/2026 09:15:44', user: 'vendedor1', table: 'ventas', operation: 'INSERT', oldVal: '—', newVal: 'venta #001 (Total: Bs. 32.00)' },
+                { id: 3, timestamp: '06/12/2026 10:05:19', user: 'vendedor2', table: 'ventas', operation: 'INSERT', oldVal: '—', newVal: 'venta #002 (Total: Bs. 30.50)' },
+                { id: 4, timestamp: '06/12/2026 11:02:05', user: 'admin_sistema', table: 'productos', operation: 'DELETE', oldVal: 'producto: Galletas Agua (ID 9)', newVal: '—' },
+                { id: 5, timestamp: '06/12/2026 11:30:51', user: 'vendedor1', table: 'ventas', operation: 'INSERT', oldVal: '—', newVal: 'venta #003 (Total: Bs. 9.00)' }
+            ]
+        };
+
+        // ==========================================
+        // 2. ESTADO DE LA APLICACIÓN
+        // ==========================================
+        let state = {
+            currentUser: null, // { username, role, pgRole, name }
+            activeTab: 'panel', // admin: panel, productos, ventas, clientes, empleados, auditoria | emp: mis_ventas, nueva_venta, productos, clientes | aud: auditoria, ventas_ro, productos_ro
+            loginError: null,
+            // Filtros de auditoría
+            auditFilterTable: 'Todas',
+            auditFilterUser: 'Todos',
+            auditFilterOp: 'Todas',
+            // Carrito temporal para nueva venta (Empleado)
+            cart: [],
+            selectedCustomerForSale: 1
+        };
+
+        // ==========================================
+        // 3. FUNCIONES DE SEGURIDAD SIMULADA (POSTGRESQL)
+        // ==========================================
+        
+        // Enmascaramiento dinámico de datos (PG Column/View Masking)
+        function maskCI(ci) {
+            // Ej: "4829567 LP" -> "****567"
+            const parts = ci.split(' ')[0];
+            const visible = parts.slice(-3);
+            return '****' + visible;
+        }
+
+        function maskPhone(phone) {
+            // Ej: "71548927" -> "7******7"
+            if (phone.length < 2) return '***';
+            return phone[0] + '*'.repeat(phone.length - 2) + phone[phone.length - 1];
+        }
+
+        // Trigger simulado de auditoría
+        function triggerAuditLog(table, operation, oldVal, newVal) {
+            const now = new Date();
+            const pad = (n) => n.toString().padStart(2, '0');
+            const timestamp = `${pad(now.getDate())}/${pad(now.getMonth()+1)}/${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+            
+            db.auditLogs.unshift({
+                id: db.auditLogs.length + 1,
+                timestamp: timestamp,
+                user: state.currentUser.username,
+                table: table,
+                operation: operation,
+                oldVal: oldVal,
+                newVal: newVal
+            });
+        }
+
+        // Obtener fecha actual formateada
+        function getCurrentShortDate() {
+            const now = new Date();
+            const pad = (n) => n.toString().padStart(2, '0');
+            return `${pad(now.getDate())}/${pad(now.getMonth()+1)}/${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+        }
+
+        // ==========================================
+        // 4. CONTROLADORES DE INTERACCIÓN
+        // ==========================================
+        function handleLogin(e) {
+            e.preventDefault();
+            const userInput = document.getElementById('login-user').value.trim();
+            const passInput = document.getElementById('login-pass').value;
+
+            const userRecord = db.users[userInput];
+            if (!userRecord || userRecord.password !== passInput) {
+                state.loginError = "Usuario o contraseña incorrectos. Verifica tus datos e intenta de nuevo.";
+                render();
+                return;
+            }
+
+            state.loginError = null;
+            state.currentUser = { username: userInput, ...userRecord };
+            
+            // Establecer pestaña inicial por rol
+            if (userRecord.role === 'admin') state.activeTab = 'panel';
+            else if (userRecord.role === 'employee') state.activeTab = 'mis_ventas';
+            else if (userRecord.role === 'auditor') state.activeTab = 'auditoria';
+
+            render();
+        }
+
+        function quickLogin(username, password) {
+            state.loginError = null;
+            const userRecord = db.users[username];
+            state.currentUser = { username, ...userRecord };
+            if (userRecord.role === 'admin') state.activeTab = 'panel';
+            else if (userRecord.role === 'employee') state.activeTab = 'mis_ventas';
+            else if (userRecord.role === 'auditor') state.activeTab = 'auditoria';
+            render();
+        }
+
+        function simulateLoginError() {
+            state.loginError = "Usuario o contraseña incorrectos. Verifica tus datos e intenta de nuevo.";
+            render();
+        }
+
+        function logout() {
+            state.currentUser = null;
+            state.loginError = null;
+            state.cart = [];
+            render();
+        }
+
+        function setTab(tab) {
+            state.activeTab = tab;
+            render();
+        }
+
+        // Mostrar mensaje amigable de error o éxito (reemplaza alert)
+        function showMessage(title, message, type = 'error', sqlCode = null) {
+            const modal = document.getElementById('custom-modal');
+            const iconContainer = document.getElementById('modal-icon-container');
+            const icon = document.getElementById('modal-icon');
+            const titleEl = document.getElementById('modal-title');
+            const msgEl = document.getElementById('modal-message');
+            const sqlBox = document.getElementById('modal-sql-box');
+
+            titleEl.textContent = title;
+            msgEl.textContent = message;
+
+            if (type === 'error') {
+                iconContainer.className = 'p-3 rounded-xl shrink-0 bg-red-100 text-red-600';
+                icon.setAttribute('data-lucide', 'shield-ban');
+            } else {
+                iconContainer.className = 'p-3 rounded-xl shrink-0 bg-emerald-100 text-emerald-600';
+                icon.setAttribute('data-lucide', 'check-circle-2');
+            }
+
+            if (sqlCode) {
+                sqlBox.textContent = sqlCode;
+                sqlBox.classList.remove('hidden');
+            } else {
+                sqlBox.classList.add('hidden');
+            }
+
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            lucide.createIcons();
+        }
+
+        function closeModal() {
+            const modal = document.getElementById('custom-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        // Simulación de rechazo de PostgreSQL cuando un empleado intenta modificar precios
+        function simulateEmployeePriceReject(productName) {
+            showMessage(
+                "Acción rechazada por PostgreSQL",
+                `No tienes permiso para esta acción. Solo un administrador puede cambiar precios (intentaste modificar "${productName}").`,
+                "error",
+                "ERROR: permission denied for table productos\nDETAIL: Policy 'admin_all_productos' violated by role 'empleado_ventas'."
+            );
+        }
+
+        // Funciones de Administrador para Productos
+        function openProductModal(productId = null) {
+            const modal = document.getElementById('product-modal');
+            const title = document.getElementById('prod-modal-title');
+            
+            if (productId) {
+                const prod = db.products.find(p => p.id === productId);
+                title.textContent = `Editar Producto #${prod.id}`;
+                document.getElementById('prod-id').value = prod.id;
+                document.getElementById('prod-name').value = prod.name;
+                document.getElementById('prod-category').value = prod.category;
+                document.getElementById('prod-price').value = prod.price.toFixed(2);
+                document.getElementById('prod-cost').value = prod.cost.toFixed(2);
+                document.getElementById('prod-stock').value = prod.stock;
+            } else {
+                title.textContent = 'Nuevo Producto';
+                document.getElementById('prod-id').value = '';
+                document.getElementById('prod-name').value = '';
+                document.getElementById('prod-category').value = 'Abarrotes';
+                document.getElementById('prod-price').value = '';
+                document.getElementById('prod-cost').value = '';
+                document.getElementById('prod-stock').value = '10';
+            }
+
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeProductModal() {
+            const modal = document.getElementById('product-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function saveProduct(e) {
+            e.preventDefault();
+            const idVal = document.getElementById('prod-id').value;
+            const name = document.getElementById('prod-name').value.trim();
+            const category = document.getElementById('prod-category').value;
+            const price = parseFloat(document.getElementById('prod-price').value);
+            const cost = parseFloat(document.getElementById('prod-cost').value);
+            const stock = parseInt(document.getElementById('prod-stock').value, 10);
+
+            if (idVal) {
+                const id = parseInt(idVal, 10);
+                const prod = db.products.find(p => p.id === id);
+                const oldSummary = `precio: Bs. ${prod.price.toFixed(2)}, costo: Bs. ${prod.cost.toFixed(2)}, stock: ${prod.stock}`;
+                const newSummary = `precio: Bs. ${price.toFixed(2)}, costo: Bs. ${cost.toFixed(2)}, stock: ${stock}`;
+                
+                prod.name = name;
+                prod.category = category;
+                prod.price = price;
+                prod.cost = cost;
+                prod.stock = stock;
+
+                triggerAuditLog('productos', 'UPDATE', `${oldSummary} (${prod.name})`, `${newSummary} (${name})`);
+                showMessage("Producto actualizado", "Los cambios se guardaron y el Trigger de auditoría registró la operación.", "success");
+            } else {
+                const newId = db.products.length ? Math.max(...db.products.map(p => p.id)) + 1 : 1;
+                db.products.push({ id: newId, name, category, price, cost, stock });
+                triggerAuditLog('productos', 'INSERT', '—', `producto: ${name} (Bs. ${price.toFixed(2)})`);
+                showMessage("Producto creado", "El nuevo producto fue registrado en inventario y auditado.", "success");
+            }
+
+            closeProductModal();
+            render();
+        }
+
+        function deleteProduct(id) {
+            const prod = db.products.find(p => p.id === id);
+            if (!prod) return;
+            db.products = db.products.filter(p => p.id !== id);
+            triggerAuditLog('productos', 'DELETE', `producto: ${prod.name} (ID ${prod.id})`, '—');
+            showMessage("Producto eliminado", `Se eliminó "${prod.name}" y el trigger dejó constancia en auditoría.`, "success");
+            render();
+        }
+
+        // Funciones de Venta para Empleado
+        function addToCart(productId) {
+            const prod = db.products.find(p => p.id === productId);
+            if (!prod || prod.stock <= 0) return;
+
+            const existing = state.cart.find(item => item.productId === productId);
+            if (existing) {
+                if (existing.qty < prod.stock) existing.qty++;
+            } else {
+                state.cart.push({ productId: prod.id, name: prod.name, price: prod.price, qty: 1 });
+            }
+            render();
+        }
+
+        function removeFromCart(productId) {
+            state.cart = state.cart.filter(item => item.productId !== productId);
+            render();
+        }
+
+        function completeSale() {
+            if (state.cart.length === 0) return;
+
+            const total = state.cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
+            const itemsDesc = state.cart.map(i => `${i.qty}x ${i.name}`).join(', ');
+            const nextNum = String(db.sales.length + 1).padStart(3, '0');
+
+            // Descontar stock
+            state.cart.forEach(item => {
+                const p = db.products.find(prod => prod.id === item.productId);
+                if (p) p.stock -= item.qty;
+            });
+
+            const newSale = {
+                id: nextNum,
+                date: getCurrentShortDate(),
+                customerId: parseInt(state.selectedCustomerForSale, 10),
+                employee: state.currentUser.username,
+                items: itemsDesc,
+                total: total
+            };
+
+            db.sales.unshift(newSale);
+            triggerAuditLog('ventas', 'INSERT', '—', `venta #${nextNum} (Total: Bs. ${total.toFixed(2)})`);
+
+            state.cart = [];
+            state.activeTab = 'mis_ventas';
+            showMessage(
+                "Venta registrada con éxito",
+                `La venta #${nextNum} quedó asociada a tu usuario (${state.currentUser.username}) mediante políticas RLS.`,
+                "success"
+            );
+            render();
+        }
+
+        // ==========================================
+        // 5. COMPONENTES DE VISTAS (PANTALLAS)
+        // ==========================================
+
+        // PANTALLA 1: LOGIN
+        function renderLoginScreen() {
+            return `
+            <div class="min-h-screen flex items-center justify-center p-4 sm:p-6 bg-gradient-to-br from-slate-100 via-slate-50 to-indigo-50/40">
+                <div class="max-w-5xl w-full bg-white rounded-3xl shadow-xl border border-slate-200/80 overflow-hidden grid grid-cols-1 lg:grid-cols-12 animate-fade-in">
+                    
+                    <!-- Columna Izquierda: Información de Arquitectura y Roles -->
+                    <div class="lg:col-span-6 bg-slate-900 text-white p-8 sm:p-10 flex flex-col justify-between relative overflow-hidden">
+                        <div class="absolute -right-16 -top-16 w-64 h-64 bg-indigo-500/10 rounded-full blur-2xl"></div>
+                        <div class="relative z-10">
+                            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-300 text-xs font-semibold tracking-wide uppercase mb-6">
+                                <i data-lucide="shield-check" class="w-4 h-4"></i> PostgreSQL Security Demo
+                            </div>
+                            <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-white leading-tight">
+                                MINIMARKET <br><span class="text-indigo-400">GESTIÓN SEGURA</span>
+                            </h1>
+                            <p class="mt-3 text-slate-300 text-sm sm:text-base font-medium">
+                                Inventario y ventas, con cada dato bajo llave.
+                            </p>
+                            <p class="mt-4 text-slate-400 text-sm leading-relaxed">
+                                Ingresa con tu usuario. Lo que ves depende de tu rol, y <strong class="text-slate-200">lo decide la base de datos, no la pantalla.</strong>
+                            </p>
+
+                            <!-- Tarjetas de Roles -->
+                            <div class="mt-8 space-y-3">
+                                <div class="p-3.5 rounded-2xl bg-slate-800/80 border border-slate-700/80 flex items-center justify-between gap-3">
+                                    <div class="flex items-center gap-3">
+                                        <div class="p-2 rounded-xl bg-indigo-500/20 text-indigo-400">
+                                            <i data-lucide="crown" class="w-5 h-5"></i>
+                                        </div>
+                                        <div>
+                                            <div class="text-sm font-semibold text-white">Administrador</div>
+                                            <div class="text-xs text-slate-400">Ve y gestiona todo (costos, clientes, ventas)</div>
+                                        </div>
+                                    </div>
+                                    <button type="button" onclick="quickLogin('admin_sistema', '123')" class="text-xs px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition shrink-0">
+                                        Entrar
+                                    </button>
+                                </div>
+
+                                <div class="p-3.5 rounded-2xl bg-slate-800/80 border border-slate-700/80 flex items-center justify-between gap-3">
+                                    <div class="flex items-center gap-3">
+                                        <div class="p-2 rounded-xl bg-emerald-500/20 text-emerald-400">
+                                            <i data-lucide="user-check" class="w-5 h-5"></i>
+                                        </div>
+                                        <div>
+                                            <div class="text-sm font-semibold text-white">Empleado (vendedor1)</div>
+                                            <div class="text-xs text-slate-400">Solo sus ventas (RLS), datos protegidos</div>
+                                        </div>
+                                    </div>
+                                    <button type="button" onclick="quickLogin('vendedor1', '123')" class="text-xs px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium transition shrink-0">
+                                        Entrar
+                                    </button>
+                                </div>
+
+                                <div class="p-3.5 rounded-2xl bg-slate-800/80 border border-slate-700/80 flex items-center justify-between gap-3">
+                                    <div class="flex items-center gap-3">
+                                        <div class="p-2 rounded-xl bg-amber-500/20 text-amber-400">
+                                            <i data-lucide="file-search" class="w-5 h-5"></i>
+                                        </div>
+                                        <div>
+                                            <div class="text-sm font-semibold text-white">Auditor</div>
+                                            <div class="text-xs text-slate-400">Solo lectura y registro de cambios (Triggers)</div>
+                                        </div>
+                                    </div>
+                                    <button type="button" onclick="quickLogin('auditor', '123')" class="text-xs px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-medium transition shrink-0">
+                                        Entrar
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="mt-8 pt-4 border-t border-slate-800 text-xs text-slate-400 flex items-center justify-between">
+                            <span>Contraseña demo para todos: <code class="text-slate-200 bg-slate-800 px-1.5 py-0.5 rounded">123</code></span>
+                            <span>PostgreSQL 16 RLS</span>
+                        </div>
+                    </div>
+
+                    <!-- Columna Derecha: Formulario de Inicio de Sesión -->
+                    <div class="lg:col-span-6 p-8 sm:p-12 flex flex-col justify-center">
+                        <div class="max-w-sm mx-auto w-full">
+                            <h2 class="text-2xl font-bold text-slate-900">Iniciar sesión</h2>
+                            <p class="text-sm text-slate-500 mt-1">Usa tu usuario de la base de datos.</p>
+
+                            <form onsubmit="handleLogin(event)" class="mt-6 space-y-4">
+                                <div>
+                                    <label class="block text-sm font-medium text-slate-700 mb-1.5">Usuario</label>
+                                    <div class="relative">
+                                        <i data-lucide="user" class="w-4 h-4 text-slate-400 absolute left-3.5 top-3"></i>
+                                        <input type="text" id="login-user" value="vendedor1" required
+                                            class="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm font-mono">
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label class="block text-sm font-medium text-slate-700 mb-1.5">Contraseña</label>
+                                    <div class="relative">
+                                        <i data-lucide="lock" class="w-4 h-4 text-slate-400 absolute left-3.5 top-3"></i>
+                                        <input type="password" id="login-pass" value="123" required
+                                            class="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm">
+                                    </div>
+                                </div>
+
+                                <button type="submit" class="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl shadow-sm transition flex items-center justify-center gap-2 text-sm">
+                                    <span>Ingresar</span>
+                                    <i data-lucide="arrow-right" class="w-4 h-4"></i>
+                                </button>
+                            </form>
+
+                            <!-- Ejemplo de Mensaje de Error Amigable -->
+                            <div class="mt-6">
+                                ${state.loginError ? `
+                                    <div class="p-3.5 rounded-xl bg-red-50 border border-red-200 flex items-start gap-3 animate-fade-in">
+                                        <i data-lucide="alert-circle" class="w-5 h-5 text-red-600 shrink-0 mt-0.5"></i>
+                                        <div class="text-xs text-red-800 leading-relaxed">
+                                            <strong class="font-semibold block text-red-900">Acceso denegado</strong>
+                                            ${state.loginError}
+                                        </div>
+                                    </div>
+                                ` : `
+                                    <div class="p-3.5 rounded-xl bg-slate-50 border border-dashed border-slate-300">
+                                        <div class="flex items-center justify-between mb-1">
+                                            <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Ejemplo de mensaje de error:</span>
+                                            <button type="button" onclick="simulateLoginError()" class="text-xs text-indigo-600 hover:underline font-medium">Probar error</button>
+                                        </div>
+                                        <p class="text-xs text-slate-600 italic">
+                                            "Usuario o contraseña incorrectos. Verifica tus datos e intenta de nuevo."
+                                        </p>
+                                    </div>
+                                `}
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+            `;
+        }
+
+        // BARRA SUPERIOR COMÚN PARA SESIONES INICIADAS
+        function renderNavbar() {
+            const u = state.currentUser;
+            let badgeColor = 'bg-indigo-100 text-indigo-800 border-indigo-200';
+            if (u.role === 'employee') badgeColor = 'bg-emerald-100 text-emerald-800 border-emerald-200';
+            if (u.role === 'auditor') badgeColor = 'bg-amber-100 text-amber-800 border-amber-200';
+
+            return `
+            <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+                <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+                    <div class="flex items-center gap-3">
+                        <div class="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold shadow-xs">
+                            <i data-lucide="store" class="w-5 h-5"></i>
+                        </div>
+                        <div>
+                            <span class="font-bold text-slate-900 tracking-tight">Minimarket</span>
+                            <span class="hidden sm:inline-block text-xs text-slate-400 ml-2 font-mono">DB: minimarket_prod</span>
+                        </div>
+                    </div>
+
+                    <div class="flex items-center gap-3">
+                        <div class="flex items-center gap-2 px-3 py-1.5 rounded-xl border ${badgeColor} text-xs font-medium">
+                            <i data-lucide="database" class="w-3.5 h-3.5"></i>
+                            <span>Rol: <strong class="font-mono">${u.pgRole}</strong></span>
+                            <span class="hidden md:inline text-slate-500">(${u.username})</span>
+                        </div>
+                        <button onclick="logout()" class="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition flex items-center gap-1.5">
+                            <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+                            <span>Cerrar sesión</span>
+                        </button>
+                    </div>
+                </div>
+            </header>
+            `;
+        }
+
+        // ==========================================
+        // PANTALLA 2A: ADMINISTRADOR (VE TODO)
+        // ==========================================
+        function renderAdminDashboard() {
+            const totalSalesToday = db.sales.reduce((acc, s) => acc + s.total, 0);
+            const lowStockCount = db.products.filter(p => p.stock < 10).length;
+
+            const navItems = [
+                { id: 'panel', label: 'Panel', icon: 'layout-dashboard' },
+                { id: 'productos', label: 'Productos', icon: 'package' },
+                { id: 'ventas', label: 'Ventas', icon: 'shopping-cart' },
+                { id: 'clientes', label: 'Clientes', icon: 'users' },
+                { id: 'empleados', label: 'Empleados', icon: 'badge-check' },
+                { id: 'auditoria', label: 'Auditoría', icon: 'history' }
+            ];
+
+            return `
+            ${renderNavbar()}
+            <div class="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 flex-grow flex flex-col lg:flex-row gap-6">
+                
+                <!-- Menú Lateral -->
+                <aside class="lg:w-56 shrink-0">
+                    <nav class="flex lg:flex-col gap-1.5 overflow-x-auto pb-2 lg:pb-0">
+                        ${navItems.map(item => `
+                            <button onclick="setTab('${item.id}')" class="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition whitespace-nowrap ${state.activeTab === item.id ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:bg-white hover:text-slate-900'}">
+                                <i data-lucide="${item.icon}" class="w-4 h-4"></i>
+                                <span>${item.label}</span>
+                            </button>
+                        `).join('')}
+                    </nav>
+                </aside>
+
+                <!-- Contenido Principal Admin -->
+                <main class="flex-1 min-w-0 space-y-6 animate-fade-in">
+                    <!-- Cabecera de Vista -->
+                    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div>
+                            <div class="flex items-center gap-2">
+                                <h1 class="text-xl font-bold text-slate-900">Panel del administrador</h1>
+                                <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">Acceso Total</span>
+                            </div>
+                            <p class="text-sm text-slate-500 mt-1">Vista completa: todas las ventas, costos y datos de clientes sin enmascarar.</p>
+                        </div>
+                        <button onclick="openProductModal()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-xl shadow-xs transition flex items-center gap-2 self-start sm:self-auto">
+                            <i data-lucide="plus" class="w-4 h-4"></i>
+                            <span>Nuevo producto</span>
+                        </button>
+                    </div>
+
+                    <!-- KPIs Resumen del Día (Visible en Panel) -->
+                    ${state.activeTab === 'panel' ? `
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+                            <div class="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
+                                <span>Ventas del día</span>
+                                <i data-lucide="banknote" class="w-4 h-4 text-emerald-600"></i>
+                            </div>
+                            <div class="mt-2 text-2xl font-bold text-slate-900 font-mono">Bs. ${totalSalesToday.toFixed(2)}</div>
+                            <div class="mt-1 text-xs text-emerald-600 font-medium">Todos los vendedores incluidos</div>
+                        </div>
+
+                        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+                            <div class="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
+                                <span>N.º de ventas</span>
+                                <i data-lucide="receipt" class="w-4 h-4 text-indigo-600"></i>
+                            </div>
+                            <div class="mt-2 text-2xl font-bold text-slate-900 font-mono">${db.sales.length}</div>
+                            <div class="mt-1 text-xs text-slate-500">Sin filtro RLS</div>
+                        </div>
+
+                        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+                            <div class="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
+                                <span>Productos con stock bajo</span>
+                                <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-500"></i>
+                            </div>
+                            <div class="mt-2 text-2xl font-bold text-amber-600 font-mono">${lowStockCount}</div>
+                            <div class="mt-1 text-xs text-slate-500">Menos de 10 unidades</div>
+                        </div>
+
+                        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+                            <div class="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
+                                <span>Clientes registrados</span>
+                                <i data-lucide="users" class="w-4 h-4 text-sky-600"></i>
+                            </div>
+                            <div class="mt-2 text-2xl font-bold text-slate-900 font-mono">${db.customers.length}</div>
+                            <div class="mt-1 text-xs text-slate-500">CI y teléfonos visibles</div>
+                        </div>
+                    </div>
+                    ` : ''}
+
+                    <!-- Tabla de Productos e Inventario (Con Costo y Acciones) -->
+                    ${(state.activeTab === 'panel' || state.activeTab === 'productos') ? `
+                    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+                        <div class="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div>
+                                <h2 class="font-bold text-slate-900">Productos e inventario</h2>
+                                <p class="text-xs text-slate-500 mt-0.5">Al editar un precio, el trigger de auditoría guarda quién lo cambió, cuándo, y el valor anterior y nuevo.</p>
+                            </div>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse">
+                                <thead>
+                                    <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                        <th class="py-3 px-4">Producto</th>
+                                        <th class="py-3 px-4">Categoría</th>
+                                        <th class="py-3 px-4">Precio Venta</th>
+                                        <th class="py-3 px-4 bg-indigo-50/50 text-indigo-800">Costo (Privado)</th>
+                                        <th class="py-3 px-4">Stock</th>
+                                        <th class="py-3 px-4 text-right">Acciones</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100 text-sm">
+                                    ${db.products.map(p => `
+                                        <tr class="hover:bg-slate-50/80 transition">
+                                            <td class="py-3 px-4 font-medium text-slate-900">${p.name}</td>
+                                            <td class="py-3 px-4 text-slate-500">${p.category}</td>
+                                            <td class="py-3 px-4 font-mono font-semibold text-slate-900">Bs. ${p.price.toFixed(2)}</td>
+                                            <td class="py-3 px-4 font-mono text-indigo-700 bg-indigo-50/30">Bs. ${p.cost.toFixed(2)}</td>
+                                            <td class="py-3 px-4">
+                                                <span class="px-2 py-0.5 rounded-full text-xs font-mono font-medium ${p.stock < 10 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'}">
+                                                    ${p.stock} u.
+                                                </span>
+                                            </td>
+                                            <td class="py-3 px-4 text-right space-x-1">
+                                                <button onclick="openProductModal(${p.id})" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-700 hover:text-indigo-700 text-xs font-medium transition">
+                                                    Editar
+                                                </button>
+                                                <button onclick="deleteProduct(${p.id})" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-red-100 text-slate-600 hover:text-red-700 text-xs font-medium transition">
+                                                    Eliminar
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    ` : ''}
+
+                    <!-- Tabla de Ventas de Todos los Empleados (Con CI y Teléfono completos) -->
+                    ${(state.activeTab === 'panel' || state.activeTab === 'ventas') ? `
+                    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+                        <div class="p-5 border-b border-slate-100">
+                            <h2 class="font-bold text-slate-900">Ventas de todos los empleados</h2>
+                            <p class="text-xs text-slate-500 mt-0.5">El administrador omite el filtro por fila y accede a datos sensibles sin enmascarar.</p>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse">
+                                <thead>
+                                    <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                        <th class="py-3 px-4">N.°</th>
+                                        <th class="py-3 px-4">Fecha</th>
+                                        <th class="py-3 px-4">Cliente</th>
+                                        <th class="py-3 px-4 bg-emerald-50/50 text-emerald-800">CI (Completo)</th>
+                                        <th class="py-3 px-4 bg-emerald-50/50 text-emerald-800">Teléfono (Completo)</th>
+                                        <th class="py-3 px-4">Empleado</th>
+                                        <th class="py-3 px-4 text-right">Total</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100 text-sm">
+                                    ${db.sales.map(s => {
+                                        const cust = db.customers.find(c => c.id === s.customerId) || { name: 'Desconocido', ci: '—', phone: '—' };
+                                        return `
+                                        <tr class="hover:bg-slate-50/80 transition">
+                                            <td class="py-3 px-4 font-mono font-semibold text-slate-900">${s.id}</td>
+                                            <td class="py-3 px-4 text-xs text-slate-500 font-mono">${s.date}</td>
+                                            <td class="py-3 px-4 font-medium text-slate-800">${cust.name}</td>
+                                            <td class="py-3 px-4 font-mono text-emerald-700 bg-emerald-50/20">${cust.ci}</td>
+                                            <td class="py-3 px-4 font-mono text-emerald-700 bg-emerald-50/20">${cust.phone}</td>
+                                            <td class="py-3 px-4">
+                                                <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono text-xs">${s.employee}</span>
+                                            </td>
+                                            <td class="py-3 px-4 text-right font-mono font-bold text-slate-900">Bs. ${s.total.toFixed(2)}</td>
+                                        </tr>
+                                        `;
+                                    }).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    ` : ''}
+
+                    <!-- Pestañas adicionales del Admin: Clientes, Empleados y Auditoría -->
+                    ${state.activeTab === 'clientes' ? `
+                    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+                        <div class="p-5 border-b border-slate-100">
+                            <h2 class="font-bold text-slate-900">Base de Clientes (Datos sin enmascarar)</h2>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse">
+                                <thead>
+                                    <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                                        <th class="py-3 px-4">ID</th>
+                                        <th class="py-3 px-4">Nombre Completo</th>
+                                        <th class="py-3 px-4">Cédula de Identidad</th>
+                                        <th class="py-3 px-4">Teléfono</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100 text-sm">
+                                    ${db.customers.map(c => `
+                                        <tr>
+                                            <td class="py-3 px-4 font-mono text-slate-500">#${c.id}</td>
+                                            <td class="py-3 px-4 font-medium text-slate-900">${c.name}</td>
+                                            <td class="py-3 px-4 font-mono text-slate-800">${c.ci}</td>
+                                            <td class="py-3 px-4 font-mono text-slate-800">${c.phone}</td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    ` : ''}
+
+                    ${state.activeTab === 'empleados' ? `
+                    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+                        <div class="p-5 border-b border-slate-100">
+                            <h2 class="font-bold text-slate-900">Usuarios y Roles de Base de Datos</h2>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse">
+                                <thead>
+                                    <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                                        <th class="py-3 px-4">Usuario DB</th>
+                                        <th class="py-3 px-4">Nombre</th>
+                                        <th class="py-3 px-4">Rol PostgreSQL</th>
+                                        <th class="py-3 px-4">Política RLS</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100 text-sm">
+                                    ${Object.entries(db.users).map(([uname, u]) => `
+                                        <tr>
+                                            <td class="py-3 px-4 font-mono font-semibold">${uname}</td>
+                                            <td class="py-3 px-4">${u.name}</td>
+                                            <td class="py-3 px-4 font-mono text-xs text-indigo-700">${u.pgRole}</td>
+                                            <td class="py-3 px-4 text-xs text-slate-600">
+                                                ${u.role === 'admin' ? 'BYPASSRLS / Acceso total' : u.role === 'employee' ? 'USING (empleado_usuario = current_user)' : 'SELECT en audit_log'}
+                                            </td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    ` : ''}
+
+                    ${state.activeTab === 'auditoria' ? renderAuditTableSection(true) : ''}
+
+                </main>
+            </div>
+            `;
+        }
+
+        // ==========================================
+        // PANTALLA 2B: EMPLEADO (RLS + DATOS ENMASCARADOS + SIN COSTOS)
+        // ==========================================
+        function renderEmployeeDashboard() {
+            // RLS: Filtrar estrictamente las ventas del usuario actual
+            const mySales = db.sales.filter(s => s.employee === state.currentUser.username);
+            const hiddenSalesCount = db.sales.length - mySales.length;
+
+            const navItems = [
+                { id: 'mis_ventas', label: 'Mis ventas', icon: 'receipt' },
+                { id: 'nueva_venta', label: 'Nueva venta', icon: 'plus-circle' },
+                { id: 'productos', label: 'Productos', icon: 'package' },
+                { id: 'clientes', label: 'Clientes', icon: 'users' }
+            ];
+
+            return `
+            ${renderNavbar()}
+            <div class="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 flex-grow flex flex-col lg:flex-row gap-6">
+                
+                <!-- Menú Lateral Empleado -->
+                <aside class="lg:w-56 shrink-0">
+                    <nav class="flex lg:flex-col gap-1.5 overflow-x-auto pb-2 lg:pb-0">
+                        ${navItems.map(item => `
+                            <button onclick="setTab('${item.id}')" class="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition whitespace-nowrap ${state.activeTab === item.id ? 'bg-emerald-700 text-white shadow-xs' : 'text-slate-600 hover:bg-white hover:text-slate-900'}">
+                                <i data-lucide="${item.icon}" class="w-4 h-4"></i>
+                                <span>${item.label}</span>
+                            </button>
+                        `).join('')}
+                    </nav>
+
+                    <!-- Botón de demostración de bloqueo PostgreSQL -->
+                    <div class="mt-6 p-4 rounded-2xl bg-red-50 border border-red-200">
+                        <div class="text-xs font-bold text-red-900 flex items-center gap-1.5">
+                            <i data-lucide="shield-alert" class="w-4 h-4 text-red-600"></i>
+                            Prueba de Seguridad
+                        </div>
+                        <p class="text-xs text-red-700 mt-1 leading-relaxed">
+                            Simula qué pasa si intentas cambiar el precio de un producto desde tu rol:
+                        </p>
+                        <button onclick="simulateEmployeePriceReject('Arroz Grano de Oro 1kg')" class="mt-3 w-full py-2 px-3 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-xl transition shadow-2xs">
+                            Intentar cambiar precio
+                        </button>
+                    </div>
+                </aside>
+
+                <!-- Contenido Principal Empleado -->
+                <main class="flex-1 min-w-0 space-y-6 animate-fade-in">
+                    
+                    <!-- Cabecera RLS -->
+                    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div>
+                            <div class="flex items-center gap-2">
+                                <h1 class="text-xl font-bold text-slate-900">Mis ventas</h1>
+                                <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">RLS Activo</span>
+                            </div>
+                            <p class="text-sm text-slate-500 mt-1">Solo ves las ventas que registraste tú. La base de datos filtra el resto.</p>
+                        </div>
+                        <button onclick="setTab('nueva_venta')" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-xl shadow-xs transition flex items-center gap-2 self-start sm:self-auto">
+                            <i data-lucide="shopping-bag" class="w-4 h-4"></i>
+                            <span>Registrar venta</span>
+                        </button>
+                    </div>
+
+                    <!-- Banner de ejemplo de rechazo de PostgreSQL (siempre visible como referencia didáctica) -->
+                    <div class="p-4 rounded-2xl bg-amber-50/90 border border-amber-200 flex items-start justify-between gap-4">
+                        <div class="flex items-start gap-3">
+                            <i data-lucide="lock" class="w-5 h-5 text-amber-600 shrink-0 mt-0.5"></i>
+                            <div>
+                                <p class="text-xs font-semibold text-amber-900">
+                                    "No tienes permiso para esta acción. Solo un administrador puede cambiar precios."
+                                </p>
+                                <p class="text-xs text-amber-700 mt-0.5">
+                                    Mensaje amigable que muestra la aplicación cuando PostgreSQL rechaza una operación <code class="bg-amber-100 px-1 rounded">UPDATE</code> sobre precios.
+                                </p>
+                            </div>
+                        </div>
+                        <button onclick="simulateEmployeePriceReject('Leche Entera PIL 1L')" class="text-xs font-semibold text-amber-800 hover:underline shrink-0">
+                            Simular rechazo →
+                        </button>
+                    </div>
+
+                    <!-- Vista: Ventas registradas por mí (RLS) -->
+                    ${state.activeTab === 'mis_ventas' ? `
+                    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+                        <div class="p-5 border-b border-slate-100 flex items-center justify-between">
+                            <h2 class="font-bold text-slate-900">Ventas registradas por mí (${state.currentUser.username})</h2>
+                            <span class="text-xs font-mono text-slate-500">Mostrando ${mySales.length} de ${db.sales.length} filas</span>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse">
+                                <thead>
+                                    <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                        <th class="py-3 px-4">N.°</th>
+                                        <th class="py-3 px-4">Fecha</th>
+                                        <th class="py-3 px-4">Cliente</th>
+                                        <th class="py-3 px-4">Detalle</th>
+                                        <th class="py-3 px-4 text-right">Total</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100 text-sm">
+                                    ${mySales.map(s => {
+                                        const cust = db.customers.find(c => c.id === s.customerId) || { name: 'Cliente' };
+                                        return `
+                                        <tr class="hover:bg-slate-50/80 transition">
+                                            <td class="py-3 px-4 font-mono font-semibold text-slate-900">${s.id}</td>
+                                            <td class="py-3 px-4 text-xs text-slate-500 font-mono">${s.date}</td>
+                                            <td class="py-3 px-4 font-medium text-slate-800">${cust.name}</td>
+                                            <td class="py-3 px-4 text-xs text-slate-500">${s.items}</td>
+                                            <td class="py-3 px-4 text-right font-mono font-bold text-slate-900">Bs. ${s.total.toFixed(2)}</td>
+                                        </tr>
+                                        `;
+                                    }).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="p-3.5 bg-slate-50 border-t border-slate-200 text-xs text-slate-600 flex items-center gap-2">
+                            <i data-lucide="eye-off" class="w-4 h-4 text-slate-400"></i>
+                            <span>Las ventas <strong>002 y 004</strong> (y otras ${hiddenSalesCount} de otro empleado) no aparecen: <strong>RLS las oculta</strong> automáticamente.</span>
+                        </div>
+                    </div>
+                    ` : ''}
+
+                    <!-- Vista: Nueva Venta (Funcional para el empleado) -->
+                    ${state.activeTab === 'nueva_venta' ? `
+                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                        <div class="lg:col-span-7 bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs">
+                            <h2 class="font-bold text-slate-900 mb-3">Seleccionar productos</h2>
+                            <div class="space-y-2.5">
+                                ${db.products.map(p => `
+                                    <div class="p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-3 hover:border-emerald-300 transition">
+                                        <div>
+                                            <div class="font-medium text-sm text-slate-900">${p.name}</div>
+                                            <div class="text-xs text-slate-500">Stock: <span class="font-mono">${p.stock}</span> | Precio: <span class="font-mono font-semibold text-slate-800">Bs. ${p.price.toFixed(2)}</span></div>
+                                        </div>
+                                        <button onclick="addToCart(${p.id})" ${p.stock <= 0 ? 'disabled' : ''} class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-xs font-semibold transition">
+                                            + Agregar
+                                        </button>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>
+
+                        <div class="lg:col-span-5 bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs flex flex-col justify-between">
+                            <div>
+                                <h2 class="font-bold text-slate-900 mb-3">Detalle de venta</h2>
+                                <label class="block text-xs font-semibold uppercase text-slate-500 mb-1">Cliente (Datos enmascarados)</label>
+                                <select onchange="state.selectedCustomerForSale = this.value" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm mb-4">
+                                    ${db.customers.map(c => `
+                                        <option value="${c.id}" ${state.selectedCustomerForSale == c.id ? 'selected' : ''}>
+                                            ${c.name} (CI: ${maskCI(c.ci)})
+                                        </option>
+                                    `).join('')}
+                                </select>
+
+                                <div class="border-t border-slate-100 pt-3 space-y-2">
+                                    ${state.cart.length === 0 ? `<p class="text-xs text-slate-400 py-6 text-center">Agrega productos para registrar la venta.</p>` : 
+                                    state.cart.map(item => `
+                                        <div class="flex items-center justify-between text-sm">
+                                            <span><strong class="font-mono">${item.qty}x</strong> ${item.name}</span>
+                                            <div class="flex items-center gap-2">
+                                                <span class="font-mono">Bs. ${(item.qty * item.price).toFixed(2)}</span>
+                                                <button onclick="removeFromCart(${item.productId})" class="text-red-500 hover:text-red-700 text-xs">✕</button>
+                                            </div>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            </div>
+
+                            <div class="border-t border-slate-200 pt-4 mt-6">
+                                <div class="flex justify-between items-center font-bold text-base mb-4">
+                                    <span>Total a cobrar:</span>
+                                    <span class="font-mono text-emerald-700">Bs. ${state.cart.reduce((s, i) => s + i.price * i.qty, 0).toFixed(2)}</span>
+                                </div>
+                                <button onclick="completeSale()" ${state.cart.length === 0 ? 'disabled' : ''} class="w-full py-2.5 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white font-semibold rounded-xl text-sm transition">
+                                    Confirmar y Registrar Venta
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    ` : ''}
+
+                    <!-- Grids Inferiores: Clientes (Enmascarados) y Productos (Sin Costo) -->
+                    ${(state.activeTab === 'mis_ventas' || state.activeTab === 'clientes' || state.activeTab === 'productos') ? `
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                        
+                        <!-- Clientes (datos enmascarados) -->
+                        ${(state.activeTab === 'mis_ventas' || state.activeTab === 'clientes') ? `
+                        <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+                            <div class="p-4 border-b border-slate-100 flex items-center justify-between">
+                                <h3 class="font-bold text-slate-900 text-sm">Clientes (datos enmascarados)</h3>
+                                <span class="text-[11px] font-mono bg-slate-100 px-2 py-0.5 rounded text-slate-600">VIEW v_clientes_seguro</span>
+                            </div>
+                            <div class="overflow-x-auto">
+                                <table class="w-full text-left border-collapse">
+                                    <thead>
+                                        <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                                            <th class="py-2.5 px-4">Cliente</th>
+                                            <th class="py-2.5 px-4">CI</th>
+                                            <th class="py-2.5 px-4">Teléfono</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-slate-100 text-sm">
+                                        ${db.customers.map(c => `
+                                            <tr>
+                                                <td class="py-2.5 px-4 font-medium text-slate-800">${c.name}</td>
+                                                <td class="py-2.5 px-4 font-mono text-slate-500">${maskCI(c.ci)}</td>
+                                                <td class="py-2.5 px-4 font-mono text-slate-500">${maskPhone(c.phone)}</td>
+                                            </tr>
+                                        `).join('')}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                        ` : ''}
+
+                        <!-- Productos (sin costo) -->
+                        ${(state.activeTab === 'mis_ventas' || state.activeTab === 'productos') ? `
+                        <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+                            <div class="p-4 border-b border-slate-100 flex items-center justify-between">
+                                <h3 class="font-bold text-slate-900 text-sm">Productos (sin costo)</h3>
+                                <span class="text-[11px] font-mono bg-slate-100 px-2 py-0.5 rounded text-slate-600">VIEW v_productos_venta</span>
+                            </div>
+                            <div class="overflow-x-auto">
+                                <table class="w-full text-left border-collapse">
+                                    <thead>
+                                        <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                                            <th class="py-2.5 px-4">Producto</th>
+                                            <th class="py-2.5 px-4">Precio</th>
+                                            <th class="py-2.5 px-4">Stock</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-slate-100 text-sm">
+                                        ${db.products.map(p => `
+                                            <tr class="group">
+                                                <td class="py-2.5 px-4 font-medium text-slate-800">${p.name}</td>
+                                                <td class="py-2.5 px-4 font-mono text-slate-900 flex items-center gap-2">
+                                                    <span>Bs. ${p.price.toFixed(2)}</span>
+                                                    <button onclick="simulateEmployeePriceReject('${p.name}')" title="Intentar editar precio" class="text-[11px] text-slate-400 hover:text-red-600 underline">
+                                                        (editar)
+                                                    </button>
+                                                </td>
+                                                <td class="py-2.5 px-4 font-mono text-slate-600">${p.stock}</td>
+                                            </tr>
+                                        `).join('')}
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div class="p-3 bg-slate-50 border-t border-slate-200 text-xs text-slate-500">
+                                La columna de <strong>costo</strong> no existe en la vista del empleado.
+                            </div>
+                        </div>
+                        ` : ''}
+
+                    </div>
+                    ` : ''}
+
+                </main>
+            </div>
+            `;
+        }
+
+        // ==========================================
+        // PANTALLA 3: AUDITOR (SOLO LECTURA + FILTROS)
+        // ==========================================
+        function renderAuditTableSection(embeddedInAdmin = false) {
+            // Aplicar filtros
+            const filteredLogs = db.auditLogs.filter(log => {
+                const matchTable = state.auditFilterTable === 'Todas' || log.table === state.auditFilterTable;
+                const matchUser = state.auditFilterUser === 'Todos' || log.user === state.auditFilterUser;
+                const matchOp = state.auditFilterOp === 'Todas' || log.operation === state.auditFilterOp;
+                return matchTable && matchUser && matchOp;
+            });
+
+            const uniqueUsers = ['Todos', ...new Set(db.auditLogs.map(l => l.user))];
+
+            return `
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+                <!-- Barra de Filtros -->
+                <div class="p-5 border-b border-slate-100 bg-slate-50/60">
+                    <div class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                        <div>
+                            <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Tabla</label>
+                            <select onchange="state.auditFilterTable = this.value; render();" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm">
+                                <option value="Todas" ${state.auditFilterTable === 'Todas' ? 'selected' : ''}>Todas</option>
+                                <option value="productos" ${state.auditFilterTable === 'productos' ? 'selected' : ''}>productos</option>
+                                <option value="ventas" ${state.auditFilterTable === 'ventas' ? 'selected' : ''}>ventas</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Usuario</label>
+                            <select onchange="state.auditFilterUser = this.value; render();" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-mono">
+                                ${uniqueUsers.map(u => `<option value="${u}" ${state.auditFilterUser === u ? 'selected' : ''}>${u}</option>`).join('')}
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1">Operación</label>
+                            <select onchange="state.auditFilterOp = this.value; render();" class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-mono">
+                                <option value="Todas" ${state.auditFilterOp === 'Todas' ? 'selected' : ''}>Todas</option>
+                                <option value="INSERT" ${state.auditFilterOp === 'INSERT' ? 'selected' : ''}>INSERT</option>
+                                <option value="UPDATE" ${state.auditFilterOp === 'UPDATE' ? 'selected' : ''}>UPDATE</option>
+                                <option value="DELETE" ${state.auditFilterOp === 'DELETE' ? 'selected' : ''}>DELETE</option>
+                            </select>
+                        </div>
+                        <div>
+                            <button onclick="state.auditFilterTable='Todas'; state.auditFilterUser='Todos'; state.auditFilterOp='Todas'; render();" class="w-full py-2 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-xl transition">
+                                Limpiar filtros
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tabla de Auditoría (Sin botones de edición) -->
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                <th class="py-3 px-4">Fecha y Hora</th>
+                                <th class="py-3 px-4">Usuario</th>
+                                <th class="py-3 px-4">Tabla</th>
+                                <th class="py-3 px-4">Operación</th>
+                                <th class="py-3 px-4">Valor Anterior</th>
+                                <th class="py-3 px-4">Valor Nuevo</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 text-sm">
+                            ${filteredLogs.length === 0 ? `
+                                <tr><td colspan="6" class="py-8 text-center text-slate-400 text-sm">No hay registros de auditoría con los filtros seleccionados.</td></tr>
+                            ` : filteredLogs.map(log => {
+                                let opBadge = 'bg-sky-100 text-sky-800';
+                                if (log.operation === 'UPDATE') opBadge = 'bg-amber-100 text-amber-800';
+                                if (log.operation === 'DELETE') opBadge = 'bg-red-100 text-red-800';
+                                if (log.operation === 'INSERT') opBadge = 'bg-emerald-100 text-emerald-800';
+
+                                return `
+                                <tr class="hover:bg-slate-50/80 transition">
+                                    <td class="py-3 px-4 font-mono text-xs text-slate-500 whitespace-nowrap">${log.timestamp}</td>
+                                    <td class="py-3 px-4 font-mono text-xs font-semibold text-slate-800">${log.user}</td>
+                                    <td class="py-3 px-4 font-mono text-xs text-slate-600">${log.table}</td>
+                                    <td class="py-3 px-4">
+                                        <span class="px-2 py-0.5 rounded-md text-xs font-mono font-bold ${opBadge}">${log.operation}</span>
+                                    </td>
+                                    <td class="py-3 px-4 font-mono text-xs text-slate-500">${log.oldVal}</td>
+                                    <td class="py-3 px-4 font-mono text-xs text-slate-900 font-medium">${log.newVal}</td>
+                                </tr>
+                                `;
+                            }).join('')}
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="p-3.5 bg-amber-50/70 border-t border-amber-100 text-xs text-amber-900 flex items-center gap-2">
+                    <i data-lucide="shield-check" class="w-4 h-4 text-amber-600 shrink-0"></i>
+                    <span>Esta tabla se llena sola mediante el <strong>trigger</strong>; ningún usuario de la interfaz puede escribir ni borrar en ella.</span>
+                </div>
+            </div>
+            `;
+        }
+
+        function renderAuditorDashboard() {
+            const navItems = [
+                { id: 'auditoria', label: 'Registro de auditoría', icon: 'file-search' },
+                { id: 'ventas_ro', label: 'Ventas (lectura)', icon: 'eye' },
+                { id: 'productos_ro', label: 'Productos (lectura)', icon: 'package-search' }
+            ];
+
+            return `
+            ${renderNavbar()}
+            <div class="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6 flex-grow flex flex-col lg:flex-row gap-6">
+                
+                <!-- Menú Lateral Auditor -->
+                <aside class="lg:w-56 shrink-0">
+                    <nav class="flex lg:flex-col gap-1.5 overflow-x-auto pb-2 lg:pb-0">
+                        ${navItems.map(item => `
+                            <button onclick="setTab('${item.id}')" class="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition whitespace-nowrap ${state.activeTab === item.id ? 'bg-amber-600 text-white shadow-xs' : 'text-slate-600 hover:bg-white hover:text-slate-900'}">
+                                <i data-lucide="${item.icon}" class="w-4 h-4"></i>
+                                <span>${item.label}</span>
+                            </button>
+                        `).join('')}
+                    </nav>
+                </aside>
+
+                <!-- Contenido Principal Auditor -->
+                <main class="flex-1 min-w-0 space-y-6 animate-fade-in">
+                    
+                    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div>
+                            <div class="flex items-center gap-2">
+                                <h1 class="text-xl font-bold text-slate-900">Registro de auditoría</h1>
+                                <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">Solo Lectura</span>
+                            </div>
+                            <p class="text-sm text-slate-500 mt-1">Evidencia de quién cambió qué y cuándo. Solo lectura: no hay botones de edición.</p>
+                        </div>
+                    </div>
+
+                    ${state.activeTab === 'auditoria' ? renderAuditTableSection(false) : ''}
+
+                    ${state.activeTab === 'ventas_ro' ? `
+                    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+                        <div class="p-4 border-b border-slate-100 flex justify-between items-center">
+                            <h2 class="font-bold text-slate-900 text-sm">Ventas (Consulta de solo lectura)</h2>
+                            <span class="text-xs text-slate-400">Sin acciones permitidas</span>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse">
+                                <thead>
+                                    <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                                        <th class="py-3 px-4">N.°</th>
+                                        <th class="py-3 px-4">Fecha</th>
+                                        <th class="py-3 px-4">Empleado</th>
+                                        <th class="py-3 px-4 text-right">Total</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100 text-sm">
+                                    ${db.sales.map(s => `
+                                        <tr>
+                                            <td class="py-3 px-4 font-mono">${s.id}</td>
+                                            <td class="py-3 px-4 font-mono text-xs text-slate-500">${s.date}</td>
+                                            <td class="py-3 px-4 font-mono text-xs">${s.employee}</td>
+                                            <td class="py-3 px-4 text-right font-mono font-semibold">Bs. ${s.total.toFixed(2)}</td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    ` : ''}
+
+                    ${state.activeTab === 'productos_ro' ? `
+                    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+                        <div class="p-4 border-b border-slate-100 flex justify-between items-center">
+                            <h2 class="font-bold text-slate-900 text-sm">Productos (Consulta de solo lectura)</h2>
+                            <span class="text-xs text-slate-400">Sin botones de edición</span>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse">
+                                <thead>
+                                    <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                                        <th class="py-3 px-4">Producto</th>
+                                        <th class="py-3 px-4">Categoría</th>
+                                        <th class="py-3 px-4">Precio</th>
+                                        <th class="py-3 px-4">Stock</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100 text-sm">
+                                    ${db.products.map(p => `
+                                        <tr>
+                                            <td class="py-3 px-4 font-medium">${p.name}</td>
+                                            <td class="py-3 px-4 text-slate-500">${p.category}</td>
+                                            <td class="py-3 px-4 font-mono">Bs. ${p.price.toFixed(2)}</td>
+                                            <td class="py-3 px-4 font-mono">${p.stock}</td>
+                                        </tr>
+                                    `).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    ` : ''}
+
+                </main>
+            </div>
+            `;
+        }
+
+        // ==========================================
+        // 6. RENDER PRINCIPAL
+        // ==========================================
+        function render() {
+            const app = document.getElementById('app');
+            if (!state.currentUser) {
+                app.innerHTML = renderLoginScreen();
+            } else if (state.currentUser.role === 'admin') {
+                app.innerHTML = renderAdminDashboard();
+            } else if (state.currentUser.role === 'employee') {
+                app.innerHTML = renderEmployeeDashboard();
+            } else if (state.currentUser.role === 'auditor') {
+                app.innerHTML = renderAuditorDashboard();
+            }
+            lucide.createIcons();
+        }
+
+        // Inicializar aplicación
+        window.onload = () => {
+            render();
+        };
+    </script>
+</body>
+</html>
